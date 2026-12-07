@@ -1,0 +1,42 @@
+# C / eBPF build artifacts
+*.o
+*.a
+*.so
+*.d
+*.skel.h
+vmlinux.h
+build/
+bin/
+
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Experiment data & generated outputs (do not commit raw traces by default)
+data/raw/*
+!data/raw/.gitkeep
+results/*
+!results/.gitkeep
+*.pcap
+*.pcapng
+*.csv
+*.jsonl
+
+# Node / Web workbench preview artifacts
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Local environment, credentials, OS & editor files
+.env
+.env.*
+!.env.example
+.DS_Store
+*.swp
+*.swo
+*~
+.vscode/
+.idea/

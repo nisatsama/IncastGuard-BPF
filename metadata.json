@@ -1,0 +1,5 @@
+{
+  "name": "IncastGuard-BPF",
+  "description": "Reproducible Linux networking research workbench for Phase 0 environment auditing, topology queue-budget planning, and experimental protocol design for eBPF delay-augmented DCTCP congestion control.",
+  "requestFramePermissions": []
+}
