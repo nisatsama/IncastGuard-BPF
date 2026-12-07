@@ -9,7 +9,7 @@
 #   1. BTF availability (/sys/kernel/btf/vmlinux)
 #   2. BPF syscall availability (read-only BPF_PROG_GET_NEXT_ID probe)
 #   3. TCP congestion-control availability (cubic, bbr, dctcp + tcp_ecn)
-#   4. Traffic-control qdisc availability (tc netlink + sch_fq/tbf/red/netem)
+#   4. Traffic-control qdisc availability (tc netlink + sch_fq/htb/red/netem)
 #   5. Actual struct_ops loading (ALWAYS struct_ops_load_verified: false here)
 #
 # Exit codes:
@@ -225,12 +225,12 @@ check_qdisc_state() {
 }
 
 qdisc_fq_state="$(check_qdisc_state sch_fq CONFIG_NET_SCH_FQ)"
-qdisc_tbf_state="$(check_qdisc_state sch_tbf CONFIG_NET_SCH_TBF)"
+qdisc_htb_state="$(check_qdisc_state sch_htb CONFIG_NET_SCH_HTB)"
 qdisc_red_state="$(check_qdisc_state sch_red CONFIG_NET_SCH_RED)"
 qdisc_netem_state="$(check_qdisc_state sch_netem CONFIG_NET_SCH_NETEM)"
 
 missing_qdiscs=()
-for pair in "sch_fq:${qdisc_fq_state}" "sch_tbf:${qdisc_tbf_state}" "sch_red:${qdisc_red_state}" "sch_netem:${qdisc_netem_state}"; do
+for pair in "sch_fq:${qdisc_fq_state}" "sch_htb:${qdisc_htb_state}" "sch_red:${qdisc_red_state}" "sch_netem:${qdisc_netem_state}"; do
   q="${pair%%:*}"
   st="${pair#*:}"
   if [ "$st" != "available" ]; then
@@ -381,7 +381,7 @@ if [ "$OUTPUT_JSON" -eq 1 ]; then
   printf '      "tc_netlink_supported": %s,\n' "$([ "$tc_supported" -eq 1 ] && echo true || echo false)"
   printf '      "tc_probe_detail": "%s",\n' "$(json_escape "$tc_probe_note")"
   printf '      "sch_fq": "%s",\n' "$qdisc_fq_state"
-  printf '      "sch_tbf": "%s",\n' "$qdisc_tbf_state"
+  printf '      "sch_htb": "%s",\n' "$qdisc_htb_state"
   printf '      "sch_red": "%s",\n' "$qdisc_red_state"
   printf '      "sch_netem": "%s"\n' "$qdisc_netem_state"
   printf '    },\n'
@@ -419,7 +419,7 @@ echo ""
 echo "1. BTF availability     : $([ "$has_btf" -eq 1 ] && echo AVAILABLE || echo MISSING) (/sys/kernel/btf/vmlinux; bpffs dir: $([ "$has_bpffs" -eq 1 ] && echo present || echo missing))"
 echo "2. BPF syscall          : ${bpf_syscall_status} (${bpf_syscall_detail})"
 echo "3. TCP congestion ctrl  : cubic=${cc_cubic_state}, bbr=${cc_bbr_state}, dctcp=${cc_dctcp_state} (tcp_ecn=${tcp_ecn_val})"
-echo "4. Qdisc availability   : tc_netlink=$([ "$tc_supported" -eq 1 ] && echo OK || echo UNSUPPORTED); sch_fq=${qdisc_fq_state}, sch_tbf=${qdisc_tbf_state}, sch_red=${qdisc_red_state}, sch_netem=${qdisc_netem_state}"
+echo "4. Qdisc availability   : tc_netlink=$([ "$tc_supported" -eq 1 ] && echo OK || echo UNSUPPORTED); sch_fq=${qdisc_fq_state}, sch_htb=${qdisc_htb_state}, sch_red=${qdisc_red_state}, sch_netem=${qdisc_netem_state}"
 echo "5. struct_ops loading   : UNVERIFIED (struct_ops_load_verified=false; requires real tcp_congestion_ops load test)"
 echo ""
 echo "Headers                 : libbpf.h=$([ "$has_libbpf_h" -eq 1 ] && echo OK || echo MISSING), kernel_headers=$([ "$has_kernel_headers" -eq 1 ] && echo OK || echo MISSING)"

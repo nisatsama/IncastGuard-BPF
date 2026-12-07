@@ -154,10 +154,10 @@ class TestTopologyLifecycleIntegration(unittest.TestCase):
 
     @unittest.skipUnless(
         kernel_supports_tc_and_ecn(),
-        "UNSUPPORTED ENVIRONMENT (gVisor): multi-hop L3 forwarding, tc qdiscs, and observable ECN tests require native Linux (Ubuntu 24.04 VM)",
+        "UNSUPPORTED ENVIRONMENT (gVisor): multi-hop L3 forwarding, HTB+RED qdiscs, and observable ECN tests require native Linux (Ubuntu 24.04 VM)",
     )
-    def test_native_linux_e2e_routing_bottleneck_qdisc_and_observable_ecn(self):
-        """Tests 4, 5 & 6 (Native Linux only): verifies sender->agg routing, TBF+RED+netem, and observable CE marking."""
+    def test_native_linux_e2e_routing_htb_red_and_five_stage_ecn(self):
+        """Tests 4, 5 & 6 (Native Linux only): verifies sender<->agg routing, HTB->RED+ECN, and 5-stage ECN probe."""
         setup_res = subprocess.run(
             [
                 "bash",
@@ -176,6 +176,8 @@ class TestTopologyLifecycleIntegration(unittest.TestCase):
                 "30000",
                 "--red-prob",
                 "1.0",
+                "--htb-burst",
+                "15000",
                 "--ecn",
                 "1",
                 "--sender-qdisc",
@@ -200,15 +202,26 @@ class TestTopologyLifecycleIntegration(unittest.TestCase):
                 "--expect-sender-qdisc",
                 "fq",
                 "--burst-bytes",
-                "262144",
+                "2097152",
             ],
             capture_output=True,
             text=True,
             check=False,
         )
         self.assertEqual(val_res.returncode, 0, val_res.stdout + val_res.stderr)
-        self.assertIn("end-to-end routed reachable", val_res.stdout)
-        self.assertIn("Observable ECN CE marking confirmed end-to-end", val_res.stdout)
+        for expected_marker in (
+            "end-to-end routed reachable",
+            "return routing verified",
+            "Bottleneck HTB classful root qdisc",
+            "Bottleneck HTB rate-limited class",
+            "Bottleneck RED leaf qdisc",
+            "ECN Stage 1",
+            "ECN Stage 2",
+            "ECN Stage 3",
+            "ECN Stage 4",
+            "ECN Stage 5",
+        ):
+            self.assertIn(expected_marker, val_res.stdout)
 
 
 if __name__ == "__main__":

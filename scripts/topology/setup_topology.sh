@@ -2,13 +2,13 @@
 # IncastGuard-BPF Phase 1: Reproducible Isolated Linux Network Testbed Setup
 #
 # Creates an isolated L3-routed N-to-1 Top-of-Rack topology:
-#   ig-sender-1..N  --(veth)-->  ig-tor (bottleneck tbf + red/ecn)  --(veth)-->  ig-agg
-#                                                                   <--(netem)--
+#   ig-sender-1..N --(veth)--> ig-tor [ig-tor-agg: HTB 1: -> class 1:10 -> RED 10: (ECN)]
+#                                 --(veth)--> ig-agg [ig-agg-tor: netem reverse RTT]
 #
 # Safety guarantees:
 # - All created namespaces and interfaces strictly use the "ig-" prefix.
 # - Host routes, firewall rules, and unrelated host interfaces are never modified.
-# - Automatic ERR trap runs cleanup_topology.sh on any mid-setup failure.
+# - Automatic EXIT rollback runs cleanup_topology.sh on any non-zero failure.
 # - By default, tc qdisc and tcp_ecn configuration are MANDATORY and fail loudly
 #   if unsupported by the kernel (no silent skipping).
 
@@ -18,7 +18,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=common.sh
 source "${SCRIPT_DIR}/common.sh"
 
-# Defaults aligned with docs/design.md and Master Prompt Section 2
+# Defaults aligned with docs/design.md and docs/topology.md
 FAN_IN=4
 RATE_MBIT=200
 RTT_MS="1.0"
@@ -27,7 +27,8 @@ RED_MIN=30000
 RED_MAX=45000
 RED_AVPKT=1500
 RED_PROB="1.0"
-TBF_BURST=16000
+RED_BURST_OVERRIDE="auto"
+HTB_BURST=15000
 SENDER_QDISC="default"
 ECN_MODE=1
 DISABLE_OFFLOADS=1
@@ -41,13 +42,14 @@ Usage: sudo setup_topology.sh [OPTIONS]
 
 Options:
   --fan-in N              Number of sender namespaces (1..250, default: 4)
-  --rate-mbit R           Bottleneck TBF rate in Mbps (default: 200)
+  --rate-mbit R           Bottleneck HTB class rate & ceil in Mbps (default: 200)
   --rtt-ms D              Propagation delay on reverse path (ig-agg-tor) in ms (default: 1.0)
   --queue-limit BYTES     Shallow RED hard queue limit in bytes (default: 150000)
-  --red-min BYTES         RED minimum marking threshold in bytes (default: 30000)
-  --red-max BYTES         RED maximum marking threshold in bytes (default: 45000)
+  --red-min BYTES         RED minimum ECN marking threshold in bytes (default: 30000)
+  --red-max BYTES         RED maximum ECN marking threshold in bytes (default: 45000)
   --red-prob P            RED max marking probability in (0, 1] (default: 1.0)
-  --tbf-burst BYTES       TBF token bucket burst size in bytes (default: 16000)
+  --red-burst PKTS        RED burst parameter in avpkt units, or 'auto' (default: auto)
+  --htb-burst BYTES       HTB class burst & cburst in bytes (>=1600, default: 15000)
   --sender-qdisc MODE     Sender egress qdisc: default | fq (default: default)
   --ecn MODE              tcp_ecn sysctl inside ig- endpoints: 0 | 1 | 2 (default: 1)
   --keep-offloads         Do not disable tso/gso/gro via ethtool on ig- veths
@@ -58,6 +60,7 @@ Options:
 
 Notes:
   Requires root privileges (sudo).
+  Bottleneck uses a classful HTB hierarchy (root 1: -> class 1:10 -> leaf RED 10:).
   Fails loudly if tc or tcp_ecn is unsupported unless --no-tc / --no-ecn is explicitly passed.
 EOF
 }
@@ -71,7 +74,8 @@ while [ "$#" -gt 0 ]; do
     --red-min) RED_MIN="${2:-}"; shift 2 ;;
     --red-max) RED_MAX="${2:-}"; shift 2 ;;
     --red-prob) RED_PROB="${2:-}"; shift 2 ;;
-    --tbf-burst) TBF_BURST="${2:-}"; shift 2 ;;
+    --red-burst) RED_BURST_OVERRIDE="${2:-}"; shift 2 ;;
+    --htb-burst) HTB_BURST="${2:-}"; shift 2 ;;
     --sender-qdisc) SENDER_QDISC="${2:-}"; shift 2 ;;
     --ecn) ECN_MODE="${2:-}"; shift 2 ;;
     --keep-offloads) DISABLE_OFFLOADS=0; shift ;;
@@ -89,8 +93,8 @@ done
 
 ig_validate_topology_params \
   "$FAN_IN" "$RATE_MBIT" "$RTT_MS" "$QUEUE_LIMIT" \
-  "$RED_MIN" "$RED_MAX" "$RED_PROB" "$TBF_BURST" \
-  "$SENDER_QDISC" "$ECN_MODE"
+  "$RED_MIN" "$RED_MAX" "$RED_PROB" "$HTB_BURST" \
+  "$SENDER_QDISC" "$ECN_MODE" "$RED_BURST_OVERRIDE"
 
 ig_require_root
 ig_require_cmd ip
@@ -99,7 +103,11 @@ if [ "$APPLY_TC" -eq 1 ]; then
   ig_require_cmd tc
 fi
 
-RED_BURST="$(ig_calc_red_burst "$RED_MIN" "$RED_MAX" "$RED_AVPKT")"
+if [ "$RED_BURST_OVERRIDE" = "auto" ]; then
+  RED_BURST="$(ig_calc_red_burst "$RED_MIN" "$RED_MAX" "$RED_AVPKT")"
+else
+  RED_BURST="$RED_BURST_OVERRIDE"
+fi
 
 # Cleanup on any partial setup failure (EXIT catches ERR, explicit exit 2, and signals)
 SETUP_COMPLETE=0
@@ -121,7 +129,7 @@ configure_offloads() {
 }
 
 echo "=== IncastGuard-BPF Phase 1 Topology Setup ==="
-echo "Fan-in: ${FAN_IN} | Rate: ${RATE_MBIT} Mbps | Reverse netem RTT: ${RTT_MS} ms | RED: min=${RED_MIN}B max=${RED_MAX}B limit=${QUEUE_LIMIT}B prob=${RED_PROB} | Sender qdisc: ${SENDER_QDISC} | ECN: ${ECN_MODE}"
+echo "Fan-in: ${FAN_IN} | Bottleneck: HTB(${RATE_MBIT} Mbps, burst=${HTB_BURST}B) -> RED(min=${RED_MIN}B, max=${RED_MAX}B, limit=${QUEUE_LIMIT}B, burst=${RED_BURST}, prob=${RED_PROB}) | Reverse netem RTT: ${RTT_MS} ms | Sender qdisc: ${SENDER_QDISC} | ECN: ${ECN_MODE}"
 
 # Idempotent start: remove any prior ig- resources
 "${SCRIPT_DIR}/cleanup_topology.sh" --quiet
@@ -193,21 +201,27 @@ if ip netns exec "$IG_TOR_NS" test -e /proc/sys/net/ipv4/conf/all/forwarding; th
   ip netns exec "$IG_TOR_NS" sysctl -qw net.ipv4.conf.all.forwarding=1
 fi
 
-# 4. Configure bottleneck qdisc stack (TBF + RED/ECN) on ig-tor-agg and
-#    propagation delay (netem) on ig-agg-tor (reverse ACK path).
+# 4. Configure valid classful HTB -> rate-limited class 1:10 -> RED (ECN)
+#    bottleneck hierarchy on ig-tor-agg, and reverse-path netem on ig-agg-tor.
 if [ "$APPLY_TC" -eq 1 ]; then
-  # Probe tc netlink support first for a clear diagnostic on unsupported kernels
   if ! ip netns exec "$IG_TOR_NS" tc qdisc show dev "$IG_TOR_AGG_IF" >/dev/null 2>&1; then
     echo "ERROR: tc qdisc netlink operations are unsupported in this kernel (native Linux required)." >&2
     exit 2
   fi
 
-  # Root TBF shapes bottleneck rate; child RED enforces shallow queue + ECN marking
-  ip netns exec "$IG_TOR_NS" tc qdisc replace dev "$IG_TOR_AGG_IF" root handle 1: \
-    tbf rate "${RATE_MBIT}mbit" burst "${TBF_BURST}" latency 50ms
+  # Step 4a: Classful HTB root qdisc directing all traffic to default class 1:10
+  ip netns exec "$IG_TOR_NS" tc qdisc replace dev "$IG_TOR_AGG_IF" \
+    root handle "$IG_HTB_ROOT_HANDLE" htb default "$IG_HTB_DEFAULT_CLASS"
 
+  # Step 4b: Rate-limited HTB class (rate == ceil for strict bottleneck cap)
+  ip netns exec "$IG_TOR_NS" tc class replace dev "$IG_TOR_AGG_IF" \
+    parent "$IG_HTB_ROOT_HANDLE" classid "$IG_HTB_CLASS_ID" htb \
+    rate "${RATE_MBIT}mbit" ceil "${RATE_MBIT}mbit" \
+    burst "${HTB_BURST}" cburst "${HTB_BURST}"
+
+  # Step 4c: Leaf RED qdisc with ECN marking attached to class 1:10
   red_args=(
-    parent 1:1 handle 10: red
+    parent "$IG_HTB_CLASS_ID" handle "$IG_RED_LEAF_HANDLE" red
     limit "$QUEUE_LIMIT"
     min "$RED_MIN"
     max "$RED_MAX"
@@ -219,13 +233,13 @@ if [ "$APPLY_TC" -eq 1 ]; then
   if [ "$ECN_MODE" -ne 0 ]; then
     red_args+=(ecn)
   fi
-  ip netns exec "$IG_TOR_NS" tc qdisc add dev "$IG_TOR_AGG_IF" "${red_args[@]}"
+  ip netns exec "$IG_TOR_NS" tc qdisc replace dev "$IG_TOR_AGG_IF" "${red_args[@]}"
 
-  # Reverse-path netem provides uniform base propagation RTT without interfering
-  # with sender sch_fq or forward bottleneck TBF+RED queueing.
+  # Step 4d: Reverse-path netem provides uniform base propagation RTT without
+  # interfering with sender sch_fq or forward bottleneck HTB+RED queueing.
   if awk -v d="$RTT_MS" 'BEGIN { exit !(d > 0) }'; then
-    ip netns exec "$IG_AGG_NS" tc qdisc replace dev "$IG_AGG_TOR_IF" root handle 1: \
-      netem delay "${RTT_MS}ms" limit 10000
+    ip netns exec "$IG_AGG_NS" tc qdisc replace dev "$IG_AGG_TOR_IF" \
+      root handle 1: netem delay "${RTT_MS}ms" limit 10000
   fi
 fi
 
@@ -239,7 +253,9 @@ cat > "$STATE_FILE" <<EOF
 {
   "kernel_release": "$(uname -r)",
   "fan_in": ${FAN_IN},
+  "bottleneck_hierarchy": "htb(${IG_HTB_ROOT_HANDLE}) -> class(${IG_HTB_CLASS_ID}) -> red(${IG_RED_LEAF_HANDLE})",
   "rate_mbit": ${RATE_MBIT},
+  "htb_burst_bytes": ${HTB_BURST},
   "rtt_ms": ${RTT_MS},
   "delay_placement": "reverse_path_ig-agg-tor",
   "queue_limit_bytes": ${QUEUE_LIMIT},
@@ -248,7 +264,6 @@ cat > "$STATE_FILE" <<EOF
   "red_avpkt_bytes": ${RED_AVPKT},
   "red_burst_pkts": ${RED_BURST},
   "red_probability": ${RED_PROB},
-  "tbf_burst_bytes": ${TBF_BURST},
   "sender_qdisc": "${SENDER_QDISC}",
   "ecn_mode": ${ECN_MODE},
   "tc_applied": $([ "$APPLY_TC" -eq 1 ] && echo true || echo false),

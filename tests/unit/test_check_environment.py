@@ -53,7 +53,7 @@ class TestCheckEnvironmentScript(unittest.TestCase):
                 "IG_TEST_TCP_ECN": "2",
                 "IG_TEST_TCP_CC": "reno cubic bbr dctcp",
                 "IG_TEST_TC_SUPPORTED": "1",
-                "IG_TEST_QDISCS_PRESENT": "sch_fq sch_tbf sch_red sch_netem",
+                "IG_TEST_QDISCS_PRESENT": "sch_fq sch_htb sch_red sch_netem",
                 "IG_TEST_TOOLS_PRESENT": "gcc clang llvm-strip bpftool make pkg-config ip tc ethtool python3 git",
             }
         )
@@ -64,6 +64,7 @@ class TestCheckEnvironmentScript(unittest.TestCase):
         self.assertTrue(payload["capabilities"]["bpf_syscall"]["available"])
         self.assertEqual(payload["capabilities"]["tcp_congestion_control"]["dctcp"], "loaded")
         self.assertEqual(payload["capabilities"]["qdisc"]["sch_fq"], "available")
+        self.assertEqual(payload["capabilities"]["qdisc"]["sch_htb"], "available")
         self.assertEqual(payload["capabilities"]["qdisc"]["sch_red"], "available")
         self.assertFalse(payload["struct_ops_load_verified"])
         self.assertFalse(payload["capabilities"]["struct_ops_loading"]["verified"])
@@ -89,7 +90,7 @@ class TestCheckEnvironmentScript(unittest.TestCase):
                 "IG_TEST_TCP_CC": "reno cubic",
                 "IG_TEST_CC_LOADABLE": "bbr dctcp",
                 "IG_TEST_TC_SUPPORTED": "1",
-                "IG_TEST_QDISCS_PRESENT": "sch_fq sch_tbf sch_netem",
+                "IG_TEST_QDISCS_PRESENT": "sch_fq sch_htb sch_netem",
                 "IG_TEST_TOOLS_PRESENT": "gcc make ip tc python3 git",
             }
         )
@@ -120,7 +121,7 @@ class TestCheckEnvironmentScript(unittest.TestCase):
                 "IG_TEST_TCP_ECN": "2",
                 "IG_TEST_TCP_CC": "reno cubic bbr dctcp",
                 "IG_TEST_TC_SUPPORTED": "1",
-                "IG_TEST_QDISCS_PRESENT": "sch_fq sch_tbf sch_red sch_netem",
+                "IG_TEST_QDISCS_PRESENT": "sch_fq sch_htb sch_red sch_netem",
                 "IG_TEST_TOOLS_PRESENT": "gcc clang llvm-strip bpftool make pkg-config ip tc ethtool python3 git",
             }
         )

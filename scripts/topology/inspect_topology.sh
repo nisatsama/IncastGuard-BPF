@@ -52,8 +52,10 @@ echo "=== ToR Namespace (${IG_TOR_NS}) ==="
 if ip netns list | awk '{print $1}' | grep -qx "$IG_TOR_NS"; then
   echo "ip_forward: $(ip netns exec "$IG_TOR_NS" cat /proc/sys/net/ipv4/ip_forward 2>/dev/null || echo unavailable)"
   ip netns exec "$IG_TOR_NS" ip -br addr show
-  echo "--- Bottleneck qdisc (${IG_TOR_AGG_IF}) ---"
+  echo "--- Bottleneck qdiscs (${IG_TOR_AGG_IF}) ---"
   ip netns exec "$IG_TOR_NS" tc -s qdisc show dev "$IG_TOR_AGG_IF" 2>&1 || echo "(tc unsupported in kernel)"
+  echo "--- Bottleneck HTB classes (${IG_TOR_AGG_IF}) ---"
+  ip netns exec "$IG_TOR_NS" tc -s class show dev "$IG_TOR_AGG_IF" 2>&1 || echo "(tc class unsupported in kernel)"
   if command -v ethtool >/dev/null 2>&1; then
     echo "--- Offloads (${IG_TOR_AGG_IF}) ---"
     ip netns exec "$IG_TOR_NS" ethtool -k "$IG_TOR_AGG_IF" 2>/dev/null | grep -E 'tcp-segmentation-offload|generic-segmentation-offload|generic-receive-offload' || true

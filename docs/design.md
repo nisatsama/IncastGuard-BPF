@@ -38,10 +38,10 @@ IncastGuard-BPF/
 All kernel networking resources created by the testbed will use an explicit `ig-` prefix so teardown never touches host-default routes, qdiscs, or interfaces:
 
 - **Sender namespaces:** `ig-sender-1` .. `ig-sender-N` ($N \in \{4, 8, 16, 32\}$), each attached via a `veth` pair to the ToR namespace. Sender egress qdisc is either default or `sch_fq` depending on the baseline.
-- **Top-of-Rack switch namespace:** `ig-tor`, bridging/routing sender links onto a single bottleneck egress link `ig-tor-agg` toward the aggregator.
-  - Bottleneck shaping (`tbf` targeting ~200 Mbps, validated empirically on the VM).
-  - Shallow queue & ECN marking (`red` with `ecn` and explicit byte/packet thresholds).
-  - Propagation delay (`netem`, initially targeting ~1 ms RTT with exact placement documented and validated experimentally in Phase 1).
+- **Top-of-Rack switch namespace:** `ig-tor`, routing sender links onto a single bottleneck egress link `ig-tor-agg` toward the aggregator.
+  - Bottleneck shaping (classful `htb` root `1:` $\rightarrow$ rate-limited class `1:10` with `rate == ceil` targeting ~200 Mbps, validated empirically on the VM).
+  - Shallow queue & ECN marking (`red` leaf `10:` attached to `parent 1:10` with `ecn` and explicit byte thresholds).
+  - Propagation delay (`netem` on reverse path `ig-agg-tor`, initially targeting ~1 ms RTT with exact placement documented and validated experimentally in Phase 1).
 - **Aggregator namespace:** `ig-agg`, hosting the C `epoll` partition-aggregate RPC receiver and mixed background-flow sink.
 
 ## 3. Planned eBPF Architecture (`src/bpf/`) — Not Yet Implemented

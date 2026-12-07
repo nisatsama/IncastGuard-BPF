@@ -2,6 +2,11 @@
 # Shared constants, naming helpers, IP plan, and validation utilities for
 # IncastGuard-BPF Phase 1 topology management.
 #
+# Bottleneck qdisc hierarchy uses classful HTB -> rate-limited class 1:10 -> RED (ECN):
+#   root handle 1: htb default 10
+#   parent 1: classid 1:10 htb rate <R>mbit ceil <R>mbit burst <B> cburst <B>
+#   parent 1:10 handle 10: red limit <L> min <MIN> max <MAX> avpkt <AVPKT> burst <RB> bandwidth <R>mbit probability <P> ecn
+#
 # All created namespaces and interfaces strictly use the "ig-" prefix and
 # obey Linux's 15-character IFNAMSIZ interface-name limit.
 
@@ -16,6 +21,12 @@ IG_BOTTLENECK_SUBNET="10.201.0.0/30"
 IG_TOR_AGG_IP="10.201.0.1"
 IG_AGG_IP="10.201.0.2"
 IG_SENDER_SUPERNET="10.200.0.0/16"
+
+# Classful HTB handles for bottleneck egress (ig-tor-agg)
+IG_HTB_ROOT_HANDLE="1:"
+IG_HTB_CLASS_ID="1:10"
+IG_HTB_DEFAULT_CLASS="10"
+IG_RED_LEAF_HANDLE="10:"
 
 # Safe regexes matching ONLY project-owned resources
 IG_NS_REGEX='^ig-(sender-[0-9]+|tor|agg)$'
@@ -79,9 +90,10 @@ ig_validate_topology_params() {
   local red_min="$5"
   local red_max="$6"
   local red_prob="$7"
-  local tbf_burst="$8"
+  local htb_burst="$8"
   local sender_qdisc="$9"
   local ecn_mode="${10}"
+  local red_burst_override="${11:-auto}"
 
   if ! ig_is_positive_int "$fan_in" || [ "$fan_in" -lt 1 ] || [ "$fan_in" -gt 250 ]; then
     echo "ERROR: --fan-in must be an integer between 1 and 250 (got '$fan_in')" >&2
@@ -123,9 +135,16 @@ ig_validate_topology_params() {
     return 1
   fi
 
-  if ! ig_is_positive_int "$tbf_burst" || [ "$tbf_burst" -lt 1600 ]; then
-    echo "ERROR: --tbf-burst must be an integer >= 1600 bytes (got '$tbf_burst')" >&2
+  if ! ig_is_positive_int "$htb_burst" || [ "$htb_burst" -lt 1600 ]; then
+    echo "ERROR: --htb-burst must be an integer >= 1600 bytes (got '$htb_burst')" >&2
     return 1
+  fi
+
+  if [ "$red_burst_override" != "auto" ]; then
+    if ! ig_is_positive_int "$red_burst_override" || [ "$red_burst_override" -lt 2 ]; then
+      echo "ERROR: --red-burst must be 'auto' or an integer >= 2 packets (got '$red_burst_override')" >&2
+      return 1
+    fi
   fi
 
   case "$sender_qdisc" in
@@ -152,7 +171,8 @@ ig_validate_topology_params() {
 }
 
 ig_calc_red_burst() {
-  # iproute2 tc-red requires burst (in avpkt units) >= floor((2*min + max)/(3*avpkt))
+  # tc-red(8) / iproute2 requires burst (in avpkt units) > min/avpkt;
+  # recommended minimum is floor((2*min + max)/(3*avpkt)) + 1 (at least 2).
   local red_min="$1"
   local red_max="$2"
   local avpkt="$3"

@@ -23,9 +23,10 @@ IncastGuard-BPF/
 │   │   └── check_environment.sh # Read-only Phase 0 environment audit (human + JSON)
 │   └── topology/
 │       ├── common.sh            # ig- naming, IFNAMSIZ checks, IP plan, parameter validation
-│       ├── setup_topology.sh    # Idempotent, failure-safe N-to-1 topology setup
-│       ├── inspect_topology.sh  # Read-only topology & qdisc state inspector
-│       ├── validate_topology.sh # Connectivity, qdisc, and observable ECN CE validator
+│       ├── setup_topology.sh    # Idempotent, failure-safe N-to-1 HTB -> RED/ECN setup
+│       ├── inspect_topology.sh  # Read-only topology, HTB class, and qdisc state inspector
+│       ├── validate_topology.sh # Reachability, return path, HTB+RED, and 5-stage ECN validator
+│       ├── verify_bottleneck.sh # Reproducible ping RTT/delay & iperf3 rate/burst verifier
 │       └── cleanup_topology.sh  # Safe, ig- prefixed teardown (incl. partial-failure orphans)
 ├── src/
 │   ├── bpf/                     # Standardized location for eBPF C programs (Phases 4–5, empty)

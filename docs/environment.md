@@ -19,11 +19,12 @@ Direct probes in the current workspace container verified:
 
 All privileged networking, qdisc validation, stock baseline measurements, eBPF telemetry, and `tcp_congestion_ops` verification will execute on a dedicated **Ubuntu 24.04 LTS (Noble Numbat) virtual machine** with root (`sudo`) access.
 
-Recommended minimum VM sizing for $N \le 32$ sender namespaces:
+VM resource recommendations for $N \le 32$ sender namespaces:
 
-- **vCPUs:** 4–8 dedicated/pinned host cores (avoid oversubscribing host physical cores during campaigns).
-- **RAM:** $\ge$ 4 GiB (8 GiB comfortable for compiling kernels/BPF and analysis plots).
-- **Kernel:** Stock Ubuntu 24.04 Linux kernel (6.8 GA or newer HWE kernel, `x86_64` or `arm64`).
+- **Minimum:** 4 vCPUs, 4 GB RAM
+- **Recommended:** 4–8 vCPUs, 8 GB RAM (avoid oversubscribing host physical cores during campaigns)
+- **Recommended disk:** 30–40 GB (accommodates Ubuntu 24.04, kernel headers/source, eBPF toolchain, and raw experiment traces)
+- **Kernel:** Stock Ubuntu 24.04 Linux kernel (6.8 GA or newer HWE kernel, `x86_64` or `arm64`)
 
 ---
 
@@ -53,10 +54,9 @@ Verify the target Ubuntu 24.04 kernel configuration via `/boot/config-$(uname -r
 ### Traffic Control (`tc`) Qdiscs
 - `CONFIG_NET_SCHED=y`
 - `CONFIG_NET_SCH_FQ=m` (or `=y`) — Fair Queueing pacing (required for BBR, `DCTCP + sch_fq` ablation, and Phase 5)
-- `CONFIG_NET_SCH_TBF=m` (or `=y`) — Token Bucket Filter bottleneck rate shaping
-- `CONFIG_NET_SCH_RED=m` (or `=y`) — Random Early Detection with ECN marking
-- `CONFIG_NET_SCH_NETEM=m` (or `=y`) — Propagation delay emulation
-- `CONFIG_NET_SCH_HTB=m` (or `=y`) — Optional fallback shaper if `tbf` + `red` stacking requires hierarchy validation
+- `CONFIG_NET_SCH_HTB=m` (or `=y`) — Hierarchical Token Bucket classful bottleneck rate shaping (`HTB 1:` $\rightarrow$ `class 1:10` $\rightarrow$ `RED 10:`)
+- `CONFIG_NET_SCH_RED=m` (or `=y`) — Random Early Detection with ECN marking (leaf attached to `HTB 1:10`)
+- `CONFIG_NET_SCH_NETEM=m` (or `=y`) — Propagation delay emulation (reverse path on `ig-agg-tor`)
 
 ---
 
@@ -120,7 +120,7 @@ Keep the host's default `net.ipv4.tcp_congestion_control` unchanged; set per-nam
 Verify qdisc modules exist and can be loaded on the Ubuntu 24.04 VM:
 
 ```bash
-for mod in sch_fq sch_tbf sch_red sch_netem sch_htb; do
+for mod in sch_fq sch_htb sch_red sch_netem; do
   modinfo "$mod" >/dev/null 2>&1 && echo "$mod: AVAILABLE" || echo "$mod: MISSING"
 done
 
@@ -189,7 +189,7 @@ Run the repository's strictly read-only audit script on the Ubuntu 24.04 VM and 
 ./scripts/setup/check_environment.sh --json
 
 # Check kernel config flags directly
-grep -E 'CONFIG_(BPF_SYSCALL|BPF_JIT|DEBUG_INFO_BTF|TCP_CONG_(CUBIC|BBR|DCTCP)|NET_SCH_(FQ|TBF|RED|NETEM)|VETH|NET_NS)=' \
+grep -E 'CONFIG_(BPF_SYSCALL|BPF_JIT|DEBUG_INFO_BTF|TCP_CONG_(CUBIC|BBR|DCTCP)|NET_SCH_(FQ|HTB|RED|NETEM)|VETH|NET_NS)=' \
   /boot/config-"$(uname -r)" | sort
 ```
 
@@ -197,7 +197,7 @@ grep -E 'CONFIG_(BPF_SYSCALL|BPF_JIT|DEBUG_INFO_BTF|TCP_CONG_(CUBIC|BBR|DCTCP)|N
 1. **BTF availability** (`/sys/kernel/btf/vmlinux` readable)
 2. **BPF syscall availability** (read-only `BPF_PROG_GET_NEXT_ID` syscall probe distinguishing accessible, privilege-gated `EPERM`, and unsupported `ENOSYS`/`EINVAL`)
 3. **TCP congestion-control availability** (`cubic`, `bbr`, `dctcp` loaded in `tcp_available_congestion_control` vs. loadable module via `modinfo` vs. missing)
-4. **Qdisc availability** (`tc qdisc show` netlink support plus read-only availability checks for `sch_fq`, `sch_tbf`, `sch_red`, `sch_netem`)
+4. **Qdisc availability** (`tc qdisc show` netlink support plus read-only availability checks for `sch_fq`, `sch_htb`, `sch_red`, `sch_netem`)
 5. **Actual `struct_ops` loading** — always reported as `struct_ops_load_verified: false` by the read-only audit; it is never marked verified merely because BTF, the BPF syscall, or `bpftool` exist, and stays `false` until a minimal real `tcp_congestion_ops` program successfully passes the verifier and loads on the target Ubuntu 24.04 kernel.
 
 Exit code contract for `scripts/setup/check_environment.sh`:
@@ -215,5 +215,5 @@ Because experiments run in Linux network namespaces inside a single Ubuntu 24.04
 2. **Timer Granularity & High-Resolution Timers:** Accurate `sch_fq` pacing and `netem` delay require working high-resolution timers (`hrtimer`) and a stable clocksource (check `/sys/devices/system/clocksource/clocksource0/current_clocksource`, preferring `tsc` or `kvm-clock`).
 3. **Single-Host Softirq & Lock Contention:** Running 32 synchronized sender namespaces plus `ig-tor` and `ig-agg` on one VM shares kernel softirq (`NET_RX`/`NET_TX`) budget and CPU caches. High `ksoftirqd` CPU usage can cause software drops or artificially inflate FCT; softirq counters (`/proc/softirqs`) must be recorded alongside network metrics.
 4. **Rate Scaling vs. Production Data Centers:** Emulating 200 Mbps with ~1 ms RTT yields a Bandwidth-Delay Product (BDP) of ~25 KiB (~17 MSS), which is much smaller in packets than a 10–100 Gbps fabric at 100 µs RTT (~83–833 MSS). Queue thresholds ($K$, buffer limit) and burst sizes must be documented in both bytes and BDP multiples, and findings must not be extrapolated linearly to hardware line rates.
-5. **Qdisc Emulation Fidelity:** Software `tbf` + `red` + `netem` approximates—but does not replicate bit-for-bit—shared-memory cut-through hardware ToR switch pipelines, per-port buffer sharing, or hardware RED averaging constants. Phase 1 must experimentally verify actual achieved rate, RTT distribution, and ECN CE marking behavior rather than assuming `tc` parameters work as written.
+5. **Qdisc Emulation Fidelity:** Software `htb` + `red` + `netem` approximates—but does not replicate bit-for-bit—shared-memory cut-through hardware ToR switch pipelines, per-port buffer sharing, or hardware RED averaging constants. Phase 1 must experimentally verify actual achieved rate, HTB burst transients, RTT distribution, and 5-stage ECN CE marking behavior rather than assuming `tc` parameters work as written.
 6. **Virtual Offload Artifacts (`veth`):** Without controlling TSO/GSO/GRO on `veth` interfaces, 64 KiB segments bypass realistic per-MTU queueing and ECN marking. Offload configuration will be verified and recorded for every trial.
